@@ -1,15 +1,15 @@
 #!/usr/bin/python3
 # -*- coding: utf-8 -*-
-"""cmm (clear-my-mac): выключает мусорные решения macOS.
+"""cmm (clear-my-mac): switch off the macOS defaults nobody asked for.
 
-Анимации, навязанные шорткаты, автозамены, лишние иконки в Dock.
-Каждое изменение перед записью бэкапится и откатывается.
+Animations, hijacked shortcuts, text substitutions, stray Dock icons.
+Every change is backed up before it is written and can be reverted.
 
-  cmm                    интерактивный чеклист
-  cmm status             что сейчас включено
+  cmm                    interactive checklist
+  cmm status             what is currently switched off
   cmm apply ID... | --recommended [--dry-run]
   cmm revert ID... | --all [--dry-run]
-  cmm finder-reset [--yes] [--dry-run]   сбросить сохранённый вид папок Finder
+  cmm finder-reset [--yes] [--dry-run]   reset per-folder Finder views
 """
 import curses
 import json
@@ -27,13 +27,13 @@ SERVICES = ("pbs", "NSServicesStatus")
 DRY = False
 
 
-# ---------- низкий уровень: чтение и запись defaults ----------
+# ---------- low level: reading and writing defaults ----------
 
 _cache = {}
 
 
 def export(domain, host=False):
-    """Весь домен одним словарём. None, если прочитать нельзя (нет доступа)."""
+    """The whole domain as one dict. None if it cannot be read (no access)."""
     k = (domain, host)
     if k not in _cache:
         cmd = ["defaults"] + (["-currentHost"] if host else []) + ["export", domain, "-"]
@@ -53,13 +53,13 @@ def read(domain, key, host=False):
 
 
 def fragment(value):
-    """Значение как XML-фрагмент plist, который понимает `defaults write`."""
+    """The value as an XML plist fragment that `defaults write` accepts."""
     xml = plistlib.dumps(value).decode()
     return xml.split('<plist version="1.0">', 1)[1].rsplit("</plist>", 1)[0].strip()
 
 
 def write(domain, key, value, host=False):
-    """Пишет значение (или удаляет ключ, если value is MISSING). True при успехе."""
+    """Write the value (or delete the key if value is MISSING). True on success."""
     base = ["defaults"] + (["-currentHost"] if host else [])
     if value == MISSING:
         cmd = base + ["delete", domain, key]
@@ -80,7 +80,7 @@ def write(domain, key, value, host=False):
         return True
     r = subprocess.run(cmd, capture_output=True)
     _cache.pop((domain, host), None)
-    # delete несуществующего ключа не ошибка
+    # deleting a key that does not exist is not an error
     return r.returncode == 0 or value == MISSING
 
 
@@ -92,10 +92,10 @@ def same(a, b):
     return a == b
 
 
-# ---------- настройки: атомы, из которых состоят твики ----------
+# ---------- settings: the atoms tweaks are made of ----------
 
 class Pref:
-    """Обычный ключ defaults."""
+    """A plain defaults key."""
 
     def __init__(self, domain, key, value, host=False):
         self.domain, self.key, self.value, self.host = domain, key, value, host
@@ -122,12 +122,12 @@ class Pref:
 
 
 class Entry(Pref):
-    """Одна запись внутри словаря (шорткаты и сервисы лежат так)."""
+    """One entry inside a dict (hotkeys and services are stored this way)."""
 
     def __init__(self, where, sub, on, off, default_on=True):
         self.domain, self.key = where
         self.sub, self.on, self.off = str(sub), on, off
-        self.default_on = default_on  # macOS без записи считает шорткат включённым
+        self.default_on = default_on  # with no entry, macOS treats the shortcut as enabled
         self.host = False
         self.id = "%s/%s/%s" % (self.domain, self.key, self.sub)
 
@@ -150,7 +150,7 @@ class Entry(Pref):
             d.pop(self.sub, None)
         else:
             d[self.sub] = value
-        # пустой словарь для macOS то же, что отсутствующий ключ
+        # to macOS an empty dict is the same as a missing key
         return write(self.domain, self.key, d if d else MISSING)
 
     def apply(self):
@@ -188,7 +188,7 @@ class Service(Entry):
 
 
 class DockApp(Pref):
-    """Иконка приложения в Dock. applied = иконки нет."""
+    """An app icon in the Dock. applied = the icon is gone."""
 
     def __init__(self, bundle):
         self.domain, self.key, self.host = "com.apple.dock", "persistent-apps", False
@@ -203,7 +203,7 @@ class DockApp(Pref):
         return a.get("tile-data", {}).get("bundle-identifier") == self.bundle
 
     def current(self):
-        # позицию запоминаем, чтобы вернуть на то же место
+        # remember the position so the icon goes back to the same place
         for i, a in enumerate(self._apps()):
             if self._mine(a):
                 return {"index": i, "tile": plistlib.dumps(a).decode()}
@@ -223,14 +223,14 @@ class DockApp(Pref):
         return write(self.domain, self.key, apps)
 
     def off_value(self):
-        return None  # без бэкапа вернуть нечего
+        return None  # nothing to restore without a backup
 
 
-# ---------- InstantSpaceSwitcher: собирается из проверенного исходника ----------
+# ---------- InstantSpaceSwitcher: built from reviewed source ----------
 
 ISS_REPO = "https://github.com/jurplel/InstantSpaceSwitcher"
 ISS_TAG = "v3.1"
-# Коммит, исходник которого просмотрен вручную. Если тег переедет, сборка откажется.
+# The commit whose source was reviewed by hand. If the tag moves, the build refuses.
 ISS_COMMIT = "f7616e42651b1ed8d81625e3640eceed6efa8018"
 ISS_DOMAIN = "com.interversehq.InstantSpaceSwitcher"
 ISS_NAME = "InstantSpaceSwitcher"
@@ -249,12 +249,12 @@ def iss_path():
 def sh(cmd, cwd=None):
     r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
     if r.returncode != 0:
-        print("    не вышло: %s\n%s" % (" ".join(cmd), (r.stderr or r.stdout).strip()[-1500:]))
+        print("    failed: %s\n%s" % (" ".join(cmd), (r.stderr or r.stdout).strip()[-1500:]))
     return r.returncode == 0, r.stdout.strip()
 
 
 class BuiltApp(Pref):
-    """Приложение, которое cmm сам собирает и ставит. Чужую установку не трогает."""
+    """An app cmm builds and installs itself. An install it did not make is left alone."""
 
     def __init__(self):
         self.id = "app/" + ISS_NAME
@@ -273,10 +273,10 @@ class BuiltApp(Pref):
         import tempfile
         dest = iss_path()
         if DRY:
-            print("    $ git clone %s (%s, коммит %s)" % (ISS_REPO, ISS_TAG, ISS_COMMIT[:12]))
-            print("    $ swift build -c release && codesign -s - && установить в " + dest)
+            print("    $ git clone %s (%s, commit %s)" % (ISS_REPO, ISS_TAG, ISS_COMMIT[:12]))
+            print("    $ swift build -c release && codesign -s - && install to " + dest)
             return True
-        print("    собираю %s %s из исходников, это около минуты…" % (ISS_NAME, ISS_TAG))
+        print("    building %s %s from source, this takes about a minute…" % (ISS_NAME, ISS_TAG))
         tmp = tempfile.mkdtemp(prefix="cmm-iss-")
         try:
             src = os.path.join(tmp, "src")
@@ -285,7 +285,7 @@ class BuiltApp(Pref):
                 return False
             ok, head = sh(["git", "rev-parse", "HEAD"], cwd=src)
             if not ok or head != ISS_COMMIT:
-                print("    тег %s указывает на %s, а проверен был %s. Не собираю." % (ISS_TAG, head, ISS_COMMIT))
+                print("    tag %s points at %s, but %s is what was reviewed. Not building." % (ISS_TAG, head, ISS_COMMIT))
                 return False
             build = os.path.join(tmp, "build")
             ok, _ = sh(["swift", "build", "-c", "release", "--build-path", build], cwd=src)
@@ -310,15 +310,15 @@ class BuiltApp(Pref):
 
     def set(self, value):
         if value != MISSING:
-            return True  # приложение стояло до cmm: оставляем как есть
+            return True  # the app was there before cmm: leave it as is
         import shutil
         dest = iss_path()
         if DRY:
-            print("    $ удалить " + dest)
+            print("    $ remove " + dest)
             return True
         if os.path.isdir(dest):
             if not os.path.exists(os.path.join(dest, ISS_MARK)):
-                print("    %s поставлен не через cmm, не удаляю." % dest)
+                print("    %s was not installed by cmm, not removing it." % dest)
                 return True
             subprocess.run(["pkill", "-x", ISS_NAME], capture_output=True)
             shutil.rmtree(dest)
@@ -326,7 +326,7 @@ class BuiltApp(Pref):
 
 
 class Running(Pref):
-    """Приложение запущено. Перезапускает его, чтобы подхватило настройки."""
+    """The app is running. Restarts it so it picks up its settings."""
 
     def __init__(self):
         self.id = "running/" + ISS_NAME
@@ -359,7 +359,7 @@ class Running(Pref):
         return True
 
 
-# ---------- твики ----------
+# ---------- tweaks ----------
 
 class Tweak:
     def __init__(self, id, cat, title, hint, settings, rec=True, restart=(), note=""):
@@ -378,202 +378,202 @@ def hk(num, params, default_on=True):
 
 
 ANIM, KEYS, TEXT, UI, FINDER, DOCK = (
-    "Анимации", "Шорткаты", "Ввод текста", "Навязчивый интерфейс", "Finder", "Иконки Apple в Dock")
+    "Animations", "Shortcuts", "Text input", "Intrusive UI", "Finder", "Apple icons in the Dock")
 
 TWEAKS = [
-    # --- анимации ---
-    Tweak("anim-windows", ANIM, "Окна открываются мгновенно",
-          "Убирает анимацию открытия/закрытия окон и ускоряет ресайз. Действует на заново запущенные приложения.",
+    # --- animations ---
+    Tweak("anim-windows", ANIM, "Windows open instantly",
+          "Removes the window open/close animation and speeds up resizing. Applies to apps launched afterwards.",
           [Pref(G, "NSAutomaticWindowAnimationsEnabled", False),
            Pref(G, "NSWindowResizeTime", 0.001)]),
-    Tweak("anim-reduce-motion", ANIM, "Уменьшить движение (Spaces, полноэкранный режим)",
-          "Системный Reduce Motion: вместо проезда между рабочими столами короткий кроссфейд. "
-          "Единственный способ убрать слайд Spaces.",
+    Tweak("anim-reduce-motion", ANIM, "Reduce motion (Spaces, full screen)",
+          "The system Reduce Motion setting: a short crossfade instead of the slide between desktops. "
+          "The only built-in way to get rid of the Spaces slide.",
           [Pref("com.apple.universalaccess", "reduceMotion", True)],
-          note="Этот домен защищён: терминалу нужен Full Disk Access. Иначе включи вручную: "
+          note="This domain is protected: the terminal needs Full Disk Access. Otherwise turn it on by hand: "
                "System Settings → Accessibility → Display → Reduce motion."),
-    Tweak("anim-instant-swipe", ANIM, "Мгновенный свайп между рабочими столами",
-          "Ставит InstantSpaceSwitcher: он перехватывает свайп трекпада и подменяет его жестом "
-          "с огромной скоростью, так что стол переключается без проезда. Собирается из исходников "
-          "(проверенный коммит v3.1), SIP не трогает. При первом запуске попросит доступ Accessibility.",
+    Tweak("anim-instant-swipe", ANIM, "Instant swipe between desktops",
+          "Installs InstantSpaceSwitcher: it intercepts the trackpad swipe and replaces it with a "
+          "very high velocity gesture, so the desktop switches without the slide. Built from source "
+          "(reviewed v3.1 commit), SIP stays on. Asks for Accessibility access on first launch.",
           [BuiltApp(), Pref(ISS_DOMAIN, "swipeOverride", True), Running()],
           rec=False,
-          note="Нужны git и swift (xcode-select --install). Автозапуск при входе включается галочкой "
-               "Launch at login в настройках самого приложения."),
-    Tweak("anim-dock-autohide", ANIM, "Dock выезжает без задержки и анимации",
-          "Имеет смысл, если Dock скрывается автоматически.",
+          note="Needs git and swift (xcode-select --install). To start it at login, tick "
+               "Launch at login in the app's own settings."),
+    Tweak("anim-dock-autohide", ANIM, "Dock appears with no delay or animation",
+          "Only matters if the Dock hides automatically.",
           [Pref("com.apple.dock", "autohide-delay", 0.0),
            Pref("com.apple.dock", "autohide-time-modifier", 0.0)],
           rec=False, restart=("Dock",)),
-    Tweak("anim-dock-launch", ANIM, "Иконки в Dock не прыгают при запуске",
-          "Выключает bounce-анимацию запуска.",
+    Tweak("anim-dock-launch", ANIM, "Dock icons do not bounce on launch",
+          "Turns off the launch bounce animation.",
           [Pref("com.apple.dock", "launchanim", False)], restart=("Dock",)),
-    Tweak("anim-minimize", ANIM, "Сворачивание без «джинна»",
-          "Эффект Scale вместо Genie: быстрее и без вытягивания окна.",
+    Tweak("anim-minimize", ANIM, "Minimize without the genie effect",
+          "Scale instead of Genie: faster, and the window is not stretched.",
           [Pref("com.apple.dock", "mineffect", "scale")], restart=("Dock",)),
-    Tweak("anim-mission-control", ANIM, "Быстрый Mission Control",
-          "Сокращает анимацию Mission Control до 0.1 с.",
+    Tweak("anim-mission-control", ANIM, "Fast Mission Control",
+          "Shortens the Mission Control animation to 0.1 s.",
           [Pref("com.apple.dock", "expose-animation-duration", 0.1)], restart=("Dock",)),
-    Tweak("anim-launchpad", ANIM, "Launchpad без анимации",
-          "Мгновенное появление/скрытие Launchpad и перелистывание страниц.",
+    Tweak("anim-launchpad", ANIM, "Launchpad without animation",
+          "Launchpad shows, hides and flips pages instantly.",
           [Pref("com.apple.dock", "springboard-show-duration", 0.0),
            Pref("com.apple.dock", "springboard-hide-duration", 0.0),
            Pref("com.apple.dock", "springboard-page-duration", 0.0)], restart=("Dock",)),
-    Tweak("anim-finder", ANIM, "Finder без анимаций",
-          "Выключает анимации окон и Get Info в Finder.",
+    Tweak("anim-finder", ANIM, "Finder without animations",
+          "Turns off Finder window and Get Info animations.",
           [Pref("com.apple.finder", "DisableAllAnimations", True)], restart=("Finder",)),
-    Tweak("anim-quicklook", ANIM, "Quick Look без анимации",
-          "Превью по пробелу появляется сразу.",
+    Tweak("anim-quicklook", ANIM, "Quick Look without animation",
+          "The spacebar preview appears immediately.",
           [Pref(G, "QLPanelAnimationDuration", 0.0)]),
-    Tweak("anim-scroll", ANIM, "Без плавной прокрутки",
-          "Выключает сглаживание прокрутки клавишами (PageUp/PageDown, пробел).",
+    Tweak("anim-scroll", ANIM, "No smooth scrolling",
+          "Turns off smoothing for keyboard scrolling (PageUp/PageDown, space).",
           [Pref(G, "NSScrollAnimationEnabled", False)], rec=False),
-    Tweak("anim-cursor-shake", ANIM, "Курсор не раздувается при тряске",
-          "Выключает «Shake mouse pointer to locate».",
+    Tweak("anim-cursor-shake", ANIM, "Pointer does not grow when shaken",
+          "Turns off \"Shake mouse pointer to locate\".",
           [Pref(G, "CGDisableCursorLocationMagnification", True)]),
 
-    # --- шорткаты ---
-    Tweak("key-dictation", KEYS, "Диктовка: без шортката и без предложения включить",
-          "Убирает шорткат диктовки (двойной Ctrl/Fn, клавиша с микрофоном) "
-          "и окно «Включить диктовку?».",
+    # --- shortcuts ---
+    Tweak("key-dictation", KEYS, "Dictation: no shortcut and no prompt to enable it",
+          "Removes the dictation shortcut (double Ctrl/Fn, the microphone key) "
+          "and the \"Enable Dictation?\" dialog.",
           [hk(164, [65535, 65535, 0]),
            Pref("com.apple.HIToolbox", "AppleDictationAutoEnable", 0)]),
-    Tweak("key-lookup", KEYS, "⌃⌘D: словарь (Look Up)",
-          "Освобождает ⌃⌘D от всплывающего словаря.",
+    Tweak("key-lookup", KEYS, "⌃⌘D: dictionary (Look Up)",
+          "Frees ⌃⌘D from the dictionary popup.",
           [hk(70, [100, 2, 1310720])]),
-    Tweak("key-help", KEYS, "⇧⌘/: меню Help",
-          "Освобождает ⇧⌘/ (он же ⌘?) от поиска по меню Help.",
+    Tweak("key-help", KEYS, "⇧⌘/: Help menu",
+          "Frees ⇧⌘/ (also known as ⌘?) from the Help menu search.",
           [hk(98, [47, 44, 1179648])]),
-    Tweak("key-man-pages", KEYS, "⇧⌘A и ⇧⌘M: man-страницы в Terminal",
-          "Сервисы «Search man Page Index» и «Open man Page» перехватывают ⇧⌘A / ⇧⌘M "
-          "во всех приложениях (ломают, например, Find Action в IDE).",
+    Tweak("key-man-pages", KEYS, "⇧⌘A and ⇧⌘M: man pages in Terminal",
+          "The \"Search man Page Index\" and \"Open man Page\" services grab ⇧⌘A / ⇧⌘M "
+          "in every app (breaking, for example, Find Action in IDEs).",
           [Service("com.apple.Terminal - Search man Page Index in Terminal - searchManPages"),
            Service("com.apple.Terminal - Open man Page in Terminal - openManPage")],
           restart=("pbs",)),
-    Tweak("key-quick-note", KEYS, "Fn+Q и правый нижний угол: Quick Note",
-          "Убирает шорткат Быстрой заметки и горячий угол, который её открывает.",
+    Tweak("key-quick-note", KEYS, "Fn+Q and the bottom-right corner: Quick Note",
+          "Removes the Quick Note shortcut and the hot corner that opens it.",
           [hk(190, [113, 12, 8388608]),
            Pref("com.apple.dock", "wvous-br-corner", 1),
            Pref("com.apple.dock", "wvous-br-modifier", 0)], restart=("Dock",)),
-    Tweak("key-voiceover", KEYS, "⌘F5 и ⌥⌘F5: VoiceOver и Accessibility",
-          "Случайное нажатие больше не включает экранного диктора.",
+    Tweak("key-voiceover", KEYS, "⌘F5 and ⌥⌘F5: VoiceOver and Accessibility",
+          "An accidental press no longer turns on the screen reader.",
           [hk(59, [65535, 96, 9437184]), hk(162, [65535, 96, 9961472])]),
-    Tweak("key-dock-hide", KEYS, "⌥⌘D: скрыть/показать Dock",
-          "Освобождает ⌥⌘D.",
+    Tweak("key-dock-hide", KEYS, "⌥⌘D: hide/show the Dock",
+          "Frees ⌥⌘D.",
           [hk(52, [100, 2, 1572864])]),
-    Tweak("key-finder-search", KEYS, "⌥⌘Space: окно поиска Finder",
-          "Освобождает ⌥⌘Space.",
+    Tweak("key-finder-search", KEYS, "⌥⌘Space: Finder search window",
+          "Frees ⌥⌘Space.",
           [hk(65, [32, 49, 1572864])]),
-    Tweak("key-lang-indicator", KEYS, "Смена языка без всплывающего индикатора",
-          "Убирает пузырь с названием раскладки у курсора (появился в macOS 14). "
-          "Он рисуется при каждом переключении и даёт ощущение задержки. Нужен перелогин.",
+    Tweak("key-lang-indicator", KEYS, "Input source switch without the popup indicator",
+          "Removes the bubble with the layout name next to the cursor (added in macOS 14). "
+          "It is drawn on every switch and makes switching feel laggy. Needs a re-login.",
           [Pref(G, "TSMLanguageIndicatorEnabled", False)]),
-    Tweak("key-spaces", KEYS, "⌃←/→/↑/↓: Spaces и Mission Control",
-          "Освобождает Ctrl+стрелки для терминала и редакторов. "
-          "Жесты трекпада продолжают работать.",
+    Tweak("key-spaces", KEYS, "⌃←/→/↑/↓: Spaces and Mission Control",
+          "Frees Ctrl+arrows for the terminal and editors. "
+          "Trackpad gestures keep working.",
           [hk(79, [65535, 123, 8650752]), hk(80, [65535, 123, 8781824]),
            hk(81, [65535, 124, 8650752]), hk(82, [65535, 124, 8781824]),
            hk(32, [65535, 126, 8650752]), hk(34, [65535, 126, 8781824]),
            hk(33, [65535, 125, 8650752]), hk(35, [65535, 125, 8781824])],
           rec=False),
-    Tweak("key-show-desktop", KEYS, "F11: показать рабочий стол",
-          "Освобождает F11.",
+    Tweak("key-show-desktop", KEYS, "F11: show desktop",
+          "Frees F11.",
           [hk(36, [65535, 103, 8388608]), hk(37, [65535, 103, 8519680])], rec=False),
 
-    # --- ввод текста ---
-    Tweak("text-autocorrect", TEXT, "Без автозамены",
-          "macOS перестаёт молча переписывать слова.",
+    # --- text input ---
+    Tweak("text-autocorrect", TEXT, "No autocorrect",
+          "macOS stops silently rewriting your words.",
           [Pref(G, "NSAutomaticSpellingCorrectionEnabled", False),
            Pref(G, "WebAutomaticSpellingCorrectionEnabled", False)]),
-    Tweak("text-capitalize", TEXT, "Без автозаглавных и точки по двойному пробелу",
-          "Выключает Capitalise words automatically и Add full stop with double-space.",
+    Tweak("text-capitalize", TEXT, "No auto-capitalization, no period on double space",
+          "Turns off \"Capitalize words automatically\" and \"Add period with double-space\".",
           [Pref(G, "NSAutomaticCapitalizationEnabled", False),
            Pref(G, "NSAutomaticPeriodSubstitutionEnabled", False)]),
-    Tweak("text-smart-quotes", TEXT, "Без «умных» кавычек и тире",
-          "Кавычки и дефисы остаются такими, какими набраны. Важно для кода и терминала.",
+    Tweak("text-smart-quotes", TEXT, "No smart quotes or dashes",
+          "Quotes and hyphens stay as typed. Matters for code and the terminal.",
           [Pref(G, "NSAutomaticQuoteSubstitutionEnabled", False),
            Pref(G, "NSAutomaticDashSubstitutionEnabled", False)]),
-    Tweak("text-prediction", TEXT, "Без серых подсказок продолжения текста",
-          "Выключает inline-предсказания при наборе.",
+    Tweak("text-prediction", TEXT, "No grey inline text predictions",
+          "Turns off inline predictions while typing.",
           [Pref(G, "NSAutomaticInlinePredictionEnabled", False),
            Pref(G, "NSAutomaticTextCompletionEnabled", False)]),
-    Tweak("text-key-repeat", TEXT, "Удержание клавиши = повтор, а не меню акцентов",
-          "Выключает попап с диакритикой при удержании буквы.",
+    Tweak("text-key-repeat", TEXT, "Holding a key repeats it instead of showing accents",
+          "Turns off the accent popup shown when a letter is held.",
           [Pref(G, "ApplePressAndHoldEnabled", False)]),
 
-    # --- интерфейс ---
-    Tweak("ui-click-desktop", UI, "Клик по обоям не разгоняет окна",
-          "Выключает «Click wallpaper to reveal desktop».",
+    # --- UI ---
+    Tweak("ui-click-desktop", UI, "Clicking the wallpaper does not scatter windows",
+          "Turns off \"Click wallpaper to reveal desktop\".",
           [Pref("com.apple.WindowManager", "EnableStandardClickToShowDesktop", False)]),
-    Tweak("ui-tiling", UI, "Окна не прилипают к краям экрана",
-          "Выключает тайлинг перетаскиванием к краю, к меню-бару и с зажатым ⌥.",
+    Tweak("ui-tiling", UI, "Windows do not snap to screen edges",
+          "Turns off tiling by dragging to an edge, to the menu bar, and with ⌥ held.",
           [Pref("com.apple.WindowManager", "EnableTilingByEdgeDrag", False),
            Pref("com.apple.WindowManager", "EnableTopTilingByEdgeDrag", False),
            Pref("com.apple.WindowManager", "EnableTilingOptionAccelerator", False)]),
-    Tweak("ui-tiling-margins", UI, "Тайлинг без зазоров между окнами",
-          "Убирает отступы у окон, разложенных тайлингом.",
+    Tweak("ui-tiling-margins", UI, "Tiling without gaps between windows",
+          "Removes the margins around tiled windows.",
           [Pref("com.apple.WindowManager", "EnableTiledWindowMargins", False)]),
-    Tweak("ui-dock-recents", UI, "Dock без «недавних приложений»",
-          "Убирает секцию Recent Applications.",
+    Tweak("ui-dock-recents", UI, "Dock without recent applications",
+          "Removes the Recent Applications section.",
           [Pref("com.apple.dock", "show-recents", False)], restart=("Dock",)),
-    Tweak("ui-spaces-order", UI, "Рабочие столы не переставляются сами",
-          "Выключает «Automatically rearrange Spaces based on most recent use».",
+    Tweak("ui-spaces-order", UI, "Desktops do not rearrange themselves",
+          "Turns off \"Automatically rearrange Spaces based on most recent use\".",
           [Pref("com.apple.dock", "mru-spaces", False)], restart=("Dock",)),
-    Tweak("ui-screenshot-thumb", UI, "Скриншот сохраняется сразу",
-          "Убирает плавающую миниатюру, из-за которой файл появляется с задержкой 5 с.",
+    Tweak("ui-screenshot-thumb", UI, "Screenshots are saved immediately",
+          "Removes the floating thumbnail that delays the file by 5 s.",
           [Pref("com.apple.screencapture", "show-thumbnail", False)],
           restart=("SystemUIServer",)),
-    Tweak("ui-save-panels", UI, "Диалоги сохранения и печати сразу развёрнуты",
-          "И новые документы по умолчанию сохраняются на диск, а не в iCloud.",
+    Tweak("ui-save-panels", UI, "Save and print dialogs start expanded",
+          "And new documents save to disk by default instead of iCloud.",
           [Pref(G, "NSNavPanelExpandedStateForSaveMode", True),
            Pref(G, "NSNavPanelExpandedStateForSaveMode2", True),
            Pref(G, "PMPrintingExpandedStateForPrint", True),
            Pref(G, "PMPrintingExpandedStateForPrint2", True),
            Pref(G, "NSDocumentSaveNewDocumentsToCloud", False)]),
-    Tweak("ui-photos-hotplug", UI, "Photos не открывается при подключении iPhone/карты",
-          "Выключает автозапуск Photos/Image Capture.",
+    Tweak("ui-photos-hotplug", UI, "Photos does not open when an iPhone or card is connected",
+          "Turns off auto-launch of Photos/Image Capture.",
           [Pref("com.apple.ImageCapture", "disableHotPlug", True, host=True)]),
-    Tweak("ui-proxy-icon", UI, "Иконка файла в заголовке окна без задержки",
-          "Убирает задержку появления proxy-иконки при наведении на заголовок.",
+    Tweak("ui-proxy-icon", UI, "Title bar file icon with no delay",
+          "Removes the delay before the proxy icon appears on title hover.",
           [Pref(G, "NSToolbarTitleViewRolloverDelay", 0.0)]),
-    Tweak("ui-widgets", UI, "Рабочий стол без виджетов",
-          "Прячет виджеты с рабочего стола (в Notification Center они остаются).",
+    Tweak("ui-widgets", UI, "Desktop without widgets",
+          "Hides widgets on the desktop (they stay in Notification Center).",
           [Pref("com.apple.WindowManager", "StandardHideWidgets", True),
            Pref("com.apple.WindowManager", "StageManagerHideWidgets", True)], rec=False),
 
     # --- Finder ---
-    Tweak("finder-extensions", FINDER, "Показывать расширения, не спрашивать при смене",
-          "Все расширения файлов видны; нет диалога «Вы уверены, что хотите изменить расширение?».",
+    Tweak("finder-extensions", FINDER, "Show file extensions, no warning when changing one",
+          "All file extensions are visible; no \"Are you sure you want to change the extension?\" dialog.",
           [Pref(G, "AppleShowAllExtensions", True),
            Pref("com.apple.finder", "FXEnableExtensionChangeWarning", False)],
           restart=("Finder",)),
-    Tweak("finder-ds-store", FINDER, "Не мусорить .DS_Store на сетевых дисках и флешках",
-          "На локальном диске .DS_Store остаются: их отключить нельзя.",
+    Tweak("finder-ds-store", FINDER, "No .DS_Store litter on network and USB drives",
+          "On the local disk .DS_Store files remain: that cannot be turned off.",
           [Pref("com.apple.desktopservices", "DSDontWriteNetworkStores", True),
            Pref("com.apple.desktopservices", "DSDontWriteUSBStores", True)]),
-    Tweak("finder-search-scope", FINDER, "Поиск ищет в текущей папке",
-          "А не по всему маку.",
+    Tweak("finder-search-scope", FINDER, "Search looks in the current folder",
+          "Instead of the whole Mac.",
           [Pref("com.apple.finder", "FXDefaultSearchScope", "SCcf")], restart=("Finder",)),
-    Tweak("finder-same-view", FINDER, "Один вид для всех папок: список, без группировки",
-          "Задаёт вид по умолчанию для обычных папок и для результатов поиска. Папки, у которых "
-          "уже сохранён свой вид, сбрасывает отдельная команда: cmm finder-reset.",
+    Tweak("finder-same-view", FINDER, "One view for all folders: list, no grouping",
+          "Sets the default view for regular folders and for search results. Folders that already "
+          "have their own saved view are reset by a separate command: cmm finder-reset.",
           [Pref("com.apple.finder", "FXPreferredViewStyle", "Nlsv"),
            Pref("com.apple.finder", "FXPreferredSearchViewStyle", "Nlsv"),
            Pref("com.apple.finder", "FXPreferredGroupBy", "None"),
            Pref("com.apple.finder", "FXArrangeGroupViewBy", "Name")],
           restart=("Finder",)),
-    Tweak("finder-trash-warning", FINDER, "Не спрашивать при очистке Корзины",
-          "Убирает подтверждение Empty Trash.",
+    Tweak("finder-trash-warning", FINDER, "No confirmation when emptying the Trash",
+          "Removes the Empty Trash confirmation.",
           [Pref("com.apple.finder", "WarnOnEmptyTrash", False)], rec=False, restart=("Finder",)),
-    Tweak("finder-icloud-warning", FINDER, "Не предупреждать при удалении из iCloud Drive",
-          "Убирает диалог при переносе файлов из iCloud Drive.",
+    Tweak("finder-icloud-warning", FINDER, "No warning when removing from iCloud Drive",
+          "Removes the dialog shown when moving files out of iCloud Drive.",
           [Pref("com.apple.finder", "FXEnableRemoveFromICloudDriveWarning", False)],
           rec=False, restart=("Finder",)),
 ]
 
 
 def dock_tweaks(backup):
-    """По твику на каждую иконку Apple в Dock (и на уже убранные через cmm)."""
+    """One tweak per Apple icon in the Dock (and per icon already removed via cmm)."""
     seen, out = set(), []
     apps = read("com.apple.dock", "persistent-apps")
     for a in apps if isinstance(apps, list) else []:
@@ -585,12 +585,12 @@ def dock_tweaks(backup):
     for tid, saved in backup.items():
         if tid.startswith("dock-") and tid not in ("dock-" + b for b in seen):
             out.append((saved["bundle"], saved["label"]))
-    return [Tweak("dock-" + b, DOCK, "Убрать из Dock: " + label,
-                  "Убирает только иконку. Само приложение остаётся на месте.",
+    return [Tweak("dock-" + b, DOCK, "Remove from Dock: " + label,
+                  "Removes the icon only. The app itself stays where it is.",
                   [DockApp(b)], rec=False, restart=("Dock",)) for b, label in out]
 
 
-# ---------- бэкап, применение, откат ----------
+# ---------- backup, apply, revert ----------
 
 def load_backup():
     try:
@@ -611,7 +611,7 @@ def save_backup(b):
 
 
 def jsonable(v):
-    """plist → json (значения, которые мы бэкапим, не содержат дат и бинарных данных)."""
+    """plist → json (the values we back up contain no dates or binary data)."""
     return json.loads(json.dumps(v))
 
 
@@ -623,12 +623,12 @@ def apply_tweak(t, backup):
     for s in t.settings:
         if s.applied():
             continue
-        # первый бэкап самый честный: повторное применение его не перетирает
+        # the first backup is the true one: applying again does not overwrite it
         entry["values"].setdefault(s.id, jsonable(s.current()))
         backup[t.id] = entry
         save_backup(backup)
         if not s.apply():
-            return False  # дальше не идём: следующие шаги могут зависеть от этого
+            return False  # stop here: later steps may depend on this one
     return ok
 
 
@@ -639,7 +639,7 @@ def revert_tweak(t, backup):
         if s.id in saved:
             ok = s.set(saved[s.id]) and ok
         elif s.applied():
-            # бэкапа нет (выключено до cmm): возвращаем умолчание macOS
+            # no backup (switched off before cmm): go back to the macOS default
             off = s.off_value()
             if off is not None:
                 ok = s.set(off) and ok
@@ -661,7 +661,7 @@ RESTART = {
 
 def run_changes(to_apply, to_revert, backup):
     restart, failed = set(), []
-    for label, items, fn in (("выключаю", to_apply, apply_tweak), ("возвращаю", to_revert, revert_tweak)):
+    for label, items, fn in (("off", to_apply, apply_tweak), ("restored", to_revert, revert_tweak)):
         for t in items:
             ok = fn(t, backup)
             print("  %s %s: %s" % ("✓" if ok else "✗", label, t.title))
@@ -679,15 +679,15 @@ def run_changes(to_apply, to_revert, backup):
         else:
             subprocess.run(RESTART[name], capture_output=True)
     if (to_apply or to_revert) and not DRY:
-        print("\nГотово. Dock/Finder перезапущены, где нужно. Настройки ввода и анимаций окон\n"
-              "подхватываются приложениями после их перезапуска; надёжнее всего перелогиниться.")
+        print("\nDone. Dock/Finder were restarted where needed. Text input and window animation\n"
+              "settings are picked up by apps when they restart; logging out and in is the surest way.")
     return not failed
 
 
-# ---------- сброс вида папок Finder ----------
+# ---------- reset per-folder Finder views ----------
 
 def finder_reset(yes):
-    """Убирает .DS_Store из домашней папки: в них Finder хранит вид каждой папки."""
+    """Remove .DS_Store files from the home folder: Finder keeps each folder's view in them."""
     home = os.path.expanduser("~")
     skip = {os.path.join(home, d) for d in ("Library", ".Trash")}
     found = []
@@ -697,23 +697,23 @@ def finder_reset(yes):
         if ".DS_Store" in files:
             found.append(os.path.join(root, ".DS_Store"))
     if not found:
-        print("Файлов .DS_Store в домашней папке нет: сбрасывать нечего.")
+        print("No .DS_Store files in the home folder: nothing to reset.")
         return 0
     import time
     archive = os.path.join(os.path.dirname(BACKUP), "ds_store-%s.tar" % time.strftime("%Y%m%d-%H%M%S"))
-    print("Найдено .DS_Store: %d (в %s, без Library и Корзины)." % (len(found), home))
-    print("Пропадут: свой вид отдельных папок, раскладка иконок, размеры и позиции окон Finder.")
-    print("Копия перед удалением: " + archive)
+    print("Found %d .DS_Store files (in %s, excluding Library and the Trash)." % (len(found), home))
+    print("This loses: per-folder views, icon layout, and Finder window sizes and positions.")
+    print("Copy made before deleting: " + archive)
     if DRY:
         return 0
-    if not yes and input("Сбросить? y/N ").strip().lower() not in ("y", "yes", "д", "да"):
-        print("Отменено.")
+    if not yes and input("Reset? y/N ").strip().lower() not in ("y", "yes"):
+        print("Cancelled.")
         return 0
     os.makedirs(os.path.dirname(archive), exist_ok=True)
     r = subprocess.run(["tar", "-cPf", archive, "-T", "-"], input="\n".join(found).encode(),
                        capture_output=True)
     if r.returncode != 0:
-        print("Не смог сделать копию, ничего не удаляю:\n" + r.stderr.decode()[:500])
+        print("Could not make the copy, deleting nothing:\n" + r.stderr.decode()[:500])
         return 1
     gone = 0
     for p in found:
@@ -723,7 +723,7 @@ def finder_reset(yes):
         except OSError:
             pass
     subprocess.run(RESTART["Finder"], capture_output=True)
-    print("Удалено %d из %d, Finder перезапущен. Вернуть: tar -xPf '%s' && killall Finder"
+    print("Removed %d of %d, Finder restarted. To undo: tar -xPf '%s' && killall Finder"
           % (gone, len(found), archive))
     return 0
 
@@ -747,14 +747,14 @@ def cmd_status(tweaks):
             cat = t.cat
             print("\n" + cat)
         print("  [%s] %-22s %s" % (mark(t), t.id, t.title))
-    print("\n[x] выключено   [ ] как у Apple   [?] нет доступа на чтение")
+    print("\n[x] switched off   [ ] Apple default   [?] cannot be read")
 
 
 def pick(tweaks, ids):
     by_id = {t.id: t for t in tweaks}
     bad = [i for i in ids if i not in by_id]
     if bad:
-        sys.exit("Нет таких твиков: %s. Список: cmm status" % ", ".join(bad))
+        sys.exit("No such tweaks: %s. See the list: cmm status" % ", ".join(bad))
     return [by_id[i] for i in ids]
 
 
@@ -776,21 +776,21 @@ def main(argv):
         chosen = [t for t in tweaks if t.rec] if args == ["--recommended"] else pick(tweaks, args)
         todo = [t for t in chosen if not t.applied()]
         if not todo:
-            print("Нечего делать: всё уже выключено." if chosen else "Укажи ID или --recommended.")
+            print("Nothing to do: all of it is already off." if chosen else "Give tweak IDs or --recommended.")
             return 0
         return 0 if run_changes(todo, [], backup) else 1
     elif cmd == "revert":
         chosen = [t for t in tweaks if t.id in backup] if args == ["--all"] else pick(tweaks, args)
         todo = [t for t in chosen if t.applied() or t.id in backup]
         if not todo:
-            print("Нечего возвращать.")
+            print("Nothing to revert.")
             return 0
         return 0 if run_changes([], todo, backup) else 1
     elif cmd == "finder-reset":
         return finder_reset("--yes" in args)
     elif cmd == "tui":
         if not sys.stdout.isatty():
-            sys.exit("Интерактивному режиму нужен терминал. См. cmm --help")
+            sys.exit("Interactive mode needs a terminal. See cmm --help")
         plan = curses.wrapper(tui, tweaks)
         if plan:
             return 0 if run_changes(plan[0], plan[1], backup) else 1
@@ -811,7 +811,7 @@ def tui(scr, tweaks):
     initial = {t.id: t.applied() for t in tweaks}
     readable = {t.id: t.readable() for t in tweaks}
     want = dict(initial)
-    rows = []  # None-строки это заголовки категорий
+    rows = []  # rows with None are category headers
     for t in tweaks:
         if not rows or rows[-1][0] != t.cat:
             rows.append((t.cat, None))
@@ -848,8 +848,8 @@ def tui(scr, tweaks):
             top = cur - body + 1
         changed = [t for t in tweaks if want[t.id] != initial[t.id]]
 
-        put(0, 1, "cmm: выключатель мусора macOS", curses.A_BOLD)
-        put(0, 32, "[x] выключено  [ ] как у Apple", curses.A_DIM)
+        put(0, 1, "cmm: switch off macOS annoyances", curses.A_BOLD)
+        put(0, 36, "[x] switched off  [ ] Apple default", curses.A_DIM)
         for y, i in enumerate(range(top, min(len(rows), top + body)), 2):
             cat, t = rows[i]
             if t is None:
@@ -861,7 +861,7 @@ def tui(scr, tweaks):
             put(y, 3, "%s %s%s" % (box, t.title, "  *" if diff else ""),
                 attr | (YELLOW if diff else GREEN if want[t.id] else 0))
             if not readable[t.id]:
-                put(y, min(w - 14, 8 + len(t.title) + 4), "нет доступа", curses.A_DIM)
+                put(y, min(w - 14, 8 + len(t.title) + 4), "no access", curses.A_DIM)
 
         t = rows[cur][1]
         y = h - 5
@@ -871,16 +871,16 @@ def tui(scr, tweaks):
             y += 1
         if confirm:
             n_on = sum(1 for c in changed if want[c.id])
-            put(h - 1, 1, "Выключить: %d, вернуть: %d. Применить? y / n" % (n_on, len(changed) - n_on),
+            put(h - 1, 1, "Switch off: %d, restore: %d. Apply? y / n" % (n_on, len(changed) - n_on),
                 YELLOW | curses.A_BOLD)
         else:
-            put(h - 1, 1, "↑↓ выбор  Space отметить  r рекомендуемые  u сбросить  Enter применить (%d)  q выход"
+            put(h - 1, 1, "↑↓ move  Space toggle  r recommended  u undo  Enter apply (%d)  q quit"
                 % len(changed), curses.A_DIM)
         scr.refresh()
 
         k = scr.getch()
         if confirm:
-            if k in (ord("y"), ord("Y"), ord("н"), 10, 13):
+            if k in (ord("y"), ord("Y"), 10, 13):
                 return ([c for c in changed if want[c.id]], [c for c in changed if not want[c.id]])
             confirm = False
         elif k in (ord("q"), 27):
